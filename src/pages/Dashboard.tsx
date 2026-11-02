@@ -1100,35 +1100,6 @@ const Dashboard = () => {
                         {/* Modal Body */}
                         <div className="p-5 space-y-5">
                             {/* Chat Name Input */}
-                            {/* URL Inputs */}
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium text-gray-300">
-                                    Documentation URLs <span className="text-red-400">*</span>
-                                </label>
-
-                                {chatUrls.map((url, index) => (
-                                    <input
-                                        key={index}
-                                        type="url"
-                                        value={url}
-                                        onChange={(e) => {
-                                            const updated = [...chatUrls];
-                                            updated[index] = e.target.value;
-                                            setChatUrls(updated);
-                                        }}
-                                        placeholder="https://docs.example.com"
-                                        className="w-full bg-[#111] border border-white/10 rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-accent-blue/50 focus:ring-1 focus:ring-accent-blue/50 transition-all font-mono"
-                                    />
-                                ))}
-
-                                <button
-                                    type="button"
-                                    onClick={() => setChatUrls([...chatUrls, ""])}
-                                    className="text-sm text-accent-blue hover:underline"
-                                >
-                                    + Add URL
-                                </button>
-                            </div>
 
                             {/* URL Input */}
                             <div className="space-y-1.5">

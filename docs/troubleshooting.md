@@ -51,7 +51,7 @@ This guide describes all configuration variables used by DocChat and provides in
 
 | Variable            | Required? | Default                        | Description                                  |
 | :------------------ | :-------- | :----------------------------- | :------------------------------------------- |
-| `VITE_API_BASE_URL` | Yes       | `http://localhost:3000/api/v1` | Server endpoint URL queried by the frontend. |
+| `VITE_API_BASE_URL` | Yes       | `http://localhost:9100/api/v1` | Server endpoint URL queried by the frontend. |
 
 ---
 

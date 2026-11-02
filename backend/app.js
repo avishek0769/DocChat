@@ -21,7 +21,7 @@ app.use((req, res, next) => {
 });
 
 app.use((req, res, next) => {
-    if (req.method === "OPTIONS" || req.originalUrl === "/healthz" || req.originalUrl === "/metrics") {
+    if (req.method === "OPTIONS" || req.originalUrl === "/healthz" || req.originalUrl === "/metrics" || req.originalUrl === "/metric") {
         return next();
     }
     const start = Date.now();
@@ -58,7 +58,7 @@ app.get("/healthz", async (req, res) => {
 });
 
 // Prometheus metrics endpoint
-app.get("/metrics", metricsAuthMiddleware, async (req, res) => {
+app.get(["/metrics", "/metric"], metricsAuthMiddleware, async (req, res) => {
     try {
         const metrics = await getPrometheusMetrics();
         res.set("Content-Type", contentType);

@@ -45,12 +45,12 @@ mobile/
 
 ## Running locally
 
-1. Start the DocChat backend (defaults to `http://localhost:3000/api/v1`).
+1. Start the DocChat backend (defaults to `http://localhost:9100/api/v1`).
 2. Point the app at your backend. On a physical device use your machine's LAN IP:
 
     ```bash
     # mobile/.env (or export in your shell)
-    EXPO_PUBLIC_API_BASE_URL=http://<your-lan-ip>:3000/api/v1
+    EXPO_PUBLIC_API_BASE_URL=http://<your-lan-ip>:9100/api/v1
     ```
 
 3. Install and start:
