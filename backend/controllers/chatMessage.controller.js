@@ -125,7 +125,7 @@ const sendMessage = asyncHandler(async (req, res) => {
     let apiKeyId = null;
 
     if (provider == "DEFAULT") {
-        if (model === "default-1") modelId = "openai/gpt-oss-20b:free";
+        if (model === "default-1") modelId = "dots-studio/dots-3-note-preview:free";
         else if (model === "default-2") modelId = "nvidia/nemotron-3-ultra-550b-a55b:free";
         else throw new ApiError(400, "Invalid model selection for default provider.");
 

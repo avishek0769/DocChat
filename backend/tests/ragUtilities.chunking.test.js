@@ -35,4 +35,18 @@ describe("splitDocumentationContent", () => {
         expect(chunks[0].hasCodeBlock).toBe(false);
         expect(chunks[0].content).toContain("# Intro");
     });
+
+    it("splits oversized content so no chunk exceeds chunkSize", () => {
+        const longParagraph = "CockroachDB replication zones control replica placement. ".repeat(100);
+        const doc = `# Replication\n\n${longParagraph}`;
+
+        const chunks = splitDocumentationContent(doc, {
+            chunkSize: 500,
+            chunkOverlap: 50,
+        });
+
+        expect(chunks.length).toBeGreaterThan(1);
+        expect(chunks.every((c) => c.content.length <= 500)).toBe(true);
+        expect(chunks.every((c) => c.heading === "# Replication")).toBe(true);
+    });
 });

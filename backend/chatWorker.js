@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { Worker } from "bullmq";
 import crypto from "crypto";
-import redis, { getChatProgressKey } from "./utils/redis.js";
+import redis, { getChatProgressKey, updateChatProgress } from "./utils/redis.js";
 import { dispatchAlert } from "./utils/notificationDispatcher.js";
 import { getChatCreationQueue } from "./utils/queue.js";
 

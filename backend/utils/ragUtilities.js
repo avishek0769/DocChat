@@ -51,10 +51,24 @@ function getCrawlConfig() {
     };
 }
 
+function sanitizeEmbeddingInput(item) {
+    if (typeof item !== "string") return String(item || "");
+    // OpenAI text-embedding-3-small has a strict 8192 token limit.
+    // 24,000 characters is ~6,000 tokens, safely preventing unexpected token limit errors.
+    if (item.length > 24000) {
+        return item.slice(0, 24000);
+    }
+    return item;
+}
+
 async function generateVectorEmbeddings(input) {
+    const sanitizedInput = Array.isArray(input)
+        ? input.map(sanitizeEmbeddingInput)
+        : sanitizeEmbeddingInput(input);
+
     const response = await getOpenAIClient().embeddings.create({
         model: "openai/text-embedding-3-small",
-        input: input,
+        input: sanitizedInput,
         encoding_format: "float",
         dimensions: 1536,
     });
@@ -313,10 +327,6 @@ async function scrapeWebpage(url = "", rootUrl = "") {
 
     const internalLinks = extractHrefsFromScripts($, rootUrl, rootHostname);
 
-    const title = $("title").text().split(/\s+/).slice(0, 4).join(" ");
-    $("script, style, noscript").remove();
-    const bodyElem = cleanText($("article, body").text());
-
     $("a").each((_, el) => {
         const href = $(el).attr("href");
         if (!href) return;
@@ -335,6 +345,28 @@ async function scrapeWebpage(url = "", rootUrl = "") {
         }
     });
 
+    const title = $("title").text().split(/\s+/).slice(0, 4).join(" ") || "Untitled";
+
+    $("script, style, noscript, svg, iframe").remove();
+
+    let contentRoot = $("main, article, [role='main'], .documentation-content, #content").first();
+    if (contentRoot.length) {
+        contentRoot.find("nav, button").remove();
+    } else {
+        contentRoot = $("body");
+        contentRoot.find("nav, header, footer, button").remove();
+    }
+
+    contentRoot.find("h1").each((_, el) => $(el).replaceWith(`\n\n# ${$(el).text().trim()}\n\n`));
+    contentRoot.find("h2").each((_, el) => $(el).replaceWith(`\n\n## ${$(el).text().trim()}\n\n`));
+    contentRoot.find("h3").each((_, el) => $(el).replaceWith(`\n\n### ${$(el).text().trim()}\n\n`));
+    contentRoot.find("h4, h5, h6").each((_, el) => $(el).replaceWith(`\n\n#### ${$(el).text().trim()}\n\n`));
+    contentRoot.find("pre").each((_, el) => $(el).replaceWith(`\n\n\`\`\`\n${$(el).text().trim()}\n\`\`\`\n\n`));
+    contentRoot.find("li").each((_, el) => $(el).replaceWith(`\n- ${$(el).text().trim()}`));
+    contentRoot.find("p, blockquote").each((_, el) => $(el).replaceWith(`\n\n${$(el).text().trim()}\n\n`));
+
+    const bodyElem = cleanText(contentRoot.text());
+
     return {
         body: bodyElem,
         title,
@@ -345,8 +377,8 @@ async function scrapeWebpage(url = "", rootUrl = "") {
 function cleanText(text) {
     return text
         .replace(/\r\n/g, "\n") // normalize line endings
-        .replace(/\n{3,}/g, "\n") // collapse 3+ newlines into 1
-        .replace(/^\s+$/gm, "") // remove lines that are only whitespace
+        .replace(/\n{3,}/g, "\n\n") // collapse 3+ newlines into 2
+        .replace(/^[ \t]+$/gm, "") // remove lines that are only whitespace
         .replace(/[ \t]{2,}/g, " ") // collapse multiple spaces
         .trim();
 }
@@ -412,19 +444,22 @@ function resetCrawlStateForTests() {
 
 function classifyChunk(content, heading, hasCodeBlock) {
     const text = content.trim();
-    const firstMeaningfulLine =
-        text
-            .split("\n")
-            .find((line) => line.trim())
-            ?.trim() || "";
-    const headingIsApi = heading
-        ? /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S+/i.test(heading)
-        : false;
-    const bodyIsApi = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S+/i.test(firstMeaningfulLine);
+    const meaningfulLines = text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+    const nonHeadingLines = meaningfulLines.filter((l) => !/^#{1,6}\s/.test(l));
 
-    if (hasCodeBlock) return "code";
-    if (headingIsApi || bodyIsApi) return "api";
-    if (/^#{1,6}\s/.test(firstMeaningfulLine)) return "heading";
+    const headingIsApi = heading
+        ? /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S+/i.test(heading.replace(/^#{1,6}\s*/, ""))
+        : false;
+    const bodyHasApi = meaningfulLines.some((l) =>
+        /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\S+/i.test(l.replace(/^#{1,6}\s*/, "")),
+    );
+
+    if (hasCodeBlock || /```/.test(text)) return "code";
+    if (headingIsApi || bodyHasApi) return "api";
+    if (nonHeadingLines.length === 0) return "heading";
     return "content";
 }
 
@@ -439,11 +474,71 @@ function makeChunk(content, heading, hasCodeBlock) {
     };
 }
 
+function splitTextRecursively(text, chunkSize, chunkOverlap, separators = ["\n\n", "\n", ". ", " ", ""]) {
+    if (text.length <= chunkSize) {
+        return [text];
+    }
+
+    let separator = separators[separators.length - 1];
+    let newSeparators = [];
+    for (let i = 0; i < separators.length; i++) {
+        const s = separators[i];
+        if (s === "") {
+            separator = "";
+            break;
+        }
+        if (text.includes(s)) {
+            separator = s;
+            newSeparators = separators.slice(i + 1);
+            break;
+        }
+    }
+
+    const splits = separator ? text.split(separator) : Array.from(text);
+    const docs = [];
+    let currentDoc = [];
+    let total = 0;
+
+    for (const piece of splits) {
+        if (!piece && separator !== "") continue;
+        const separatorLen = currentDoc.length > 0 ? separator.length : 0;
+        if (total + piece.length + separatorLen > chunkSize && currentDoc.length > 0) {
+            const doc = currentDoc.join(separator).trim();
+            if (doc) docs.push(doc);
+
+            while (total > chunkOverlap && currentDoc.length > 0) {
+                const removed = currentDoc.shift();
+                total -= removed.length + (currentDoc.length > 0 ? separator.length : 0);
+            }
+        }
+        currentDoc.push(piece);
+        total += piece.length + (currentDoc.length > 1 ? separator.length : 0);
+    }
+
+    if (currentDoc.length > 0) {
+        const doc = currentDoc.join(separator).trim();
+        if (doc) docs.push(doc);
+    }
+
+    const finalDocs = [];
+    for (const d of docs) {
+        if (d.length > chunkSize) {
+            finalDocs.push(
+                ...splitTextRecursively(d, chunkSize, chunkOverlap, newSeparators.length ? newSeparators : [""]),
+            );
+        } else if (d) {
+            finalDocs.push(d);
+        }
+    }
+
+    return finalDocs;
+}
+
 function splitDocumentationContent(text, options = {}) {
     const chunkSize = options.chunkSize ?? 1000;
     const overlap = options.chunkOverlap ?? 150;
 
-    const chunks = [];
+    const rawChunks = [];
     const lines = text.replace(/\r\n/g, "\n").split("\n");
 
     let currentLines = [];
@@ -468,7 +563,7 @@ function splitDocumentationContent(text, options = {}) {
             .join("\n")
             .trim();
         const chunk = makeChunk(content, currentHeading, hasCodeBlock);
-        if (chunk) chunks.push(chunk);
+        if (chunk) rawChunks.push(chunk);
     };
 
     for (const line of lines) {
@@ -535,50 +630,62 @@ function splitDocumentationContent(text, options = {}) {
     let buffer = [];
     let bufferLength = 0;
 
-    for (const chunk of chunks) {
-        const contentLength = chunk.content.length;
-        if (chunk.chunkType === "code" || contentLength > chunkSize) {
-            if (buffer.length) {
-                finalChunks.push(
-                    makeChunk(
-                        buffer.map((item) => item.content).join("\n\n"),
-                        buffer[0].heading,
-                        buffer.some((item) => item.hasCodeBlock),
-                    ),
-                );
-                buffer = [];
-                bufferLength = 0;
+    const flushBuffer = () => {
+        if (!buffer.length) return;
+        const mergedContent = buffer.map((item) => item.content).join("\n\n");
+        const chunk = makeChunk(
+            mergedContent,
+            buffer[0].heading,
+            buffer.some((item) => item.hasCodeBlock),
+        );
+        if (chunk) {
+            if (chunk.content.length > chunkSize) {
+                const subParts = splitTextRecursively(chunk.content, chunkSize, overlap);
+                for (const part of subParts) {
+                    const sc = makeChunk(part, chunk.heading, chunk.hasCodeBlock);
+                    if (sc) finalChunks.push(sc);
+                }
+            } else {
+                finalChunks.push(chunk);
             }
+        }
+        buffer = [];
+        bufferLength = 0;
+    };
+
+    for (const chunk of rawChunks) {
+        const contentLength = chunk.content.length;
+
+        if (contentLength > chunkSize) {
+            flushBuffer();
+            const subParts = splitTextRecursively(chunk.content, chunkSize, overlap);
+            for (const part of subParts) {
+                const subChunk = makeChunk(
+                    part,
+                    chunk.heading,
+                    chunk.hasCodeBlock || part.includes("```"),
+                );
+                if (subChunk) finalChunks.push(subChunk);
+            }
+            continue;
+        }
+
+        if (chunk.chunkType === "code") {
+            flushBuffer();
             finalChunks.push(chunk);
             continue;
         }
 
         const extraLength = buffer.length ? 2 : 0;
-        if (bufferLength + extraLength + contentLength > chunkSize && buffer.length) {
-            finalChunks.push(
-                makeChunk(
-                    buffer.map((item) => item.content).join("\n\n"),
-                    buffer[0].heading,
-                    buffer.some((item) => item.hasCodeBlock),
-                ),
-            );
-            buffer = [];
-            bufferLength = 0;
+        if (bufferLength + extraLength + contentLength > chunkSize) {
+            flushBuffer();
         }
 
         buffer.push(chunk);
         bufferLength += contentLength + (buffer.length > 1 ? 2 : 0);
     }
 
-    if (buffer.length) {
-        finalChunks.push(
-            makeChunk(
-                buffer.map((item) => item.content).join("\n\n"),
-                buffer[0].heading,
-                buffer.some((item) => item.hasCodeBlock),
-            ),
-        );
-    }
+    flushBuffer();
 
     return finalChunks.filter(Boolean);
 }
